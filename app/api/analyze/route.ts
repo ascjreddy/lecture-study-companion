@@ -6,18 +6,44 @@ const openai = new OpenAI({
   apiKey: process.env.OPENAI_API_KEY,
 });
 
-// Agent 1: Transcript Extractor
+// Agent 1: Transcript Extractor - FIXED FOR VERCEL
 async function extractTranscript(videoUrl: string) {
   try {
     const videoId = videoUrl.split('v=')[1]?.split('&')[0] || videoUrl.split('/').pop();
     if (!videoId) throw new Error('Invalid YouTube URL');
     
-    const transcript = await YoutubeTranscript.fetchTranscript(videoId);
-    return transcript.map((item: any) => ({
-      text: item.text,
-      timestamp: item.offset / 1000,
-      duration: item.duration / 1000,
-    }));
+    // Try the youtube-transcript package first
+    try {
+      const transcript = await YoutubeTranscript.fetchTranscript(videoId);
+      return transcript.map((item: any) => ({
+        text: item.text,
+        timestamp: item.offset / 1000,
+        duration: item.duration / 1000,
+      }));
+    } catch (transcriptError) {
+      // Fallback: Use YouTube's timedtext API directly
+      const response = await fetch(
+        `https://www.youtube.com/api/timedtext?v=${videoId}&lang=en&fmt=json3`
+      );
+      
+      if (!response.ok) {
+        throw new Error('Could not fetch transcript. Video may not have captions.');
+      }
+      
+      const data = await response.json();
+      if (!data.events) {
+        throw new Error('No transcript data available for this video.');
+      }
+      
+      return data.events
+        .filter((event: any) => event.segs)
+        .map((event: any) => ({
+          text: event.segs.map((seg: any) => seg.utf8).join(''),
+          timestamp: event.tStartMs / 1000,
+          duration: event.dDurationMs ? event.dDurationMs / 1000 : 2,
+        }))
+        .filter((item: any) => item.text.trim());
+    }
   } catch (error) {
     throw new Error('Could not fetch transcript. Video may not have captions.');
   }
